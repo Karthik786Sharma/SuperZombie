@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Zombie Onslaught: Elite Update</title>
+    <style>
+        body, html { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: 'Arial Black', sans-serif; touch-action: none; color: white; }
+        #home-screen { position: absolute; width: 100vw; height: 100vh; background: radial-gradient(circle, #1a1a1a, #000); display: flex; flex-direction: column; align-items: center; justify-content: space-between; z-index: 100; }
+        #game-title { font-size: 40px; margin-top: 30px; color: #2ecc71; text-align: center; }
+        #play-btn { background: #27ae60; color: white; border: none; padding: 15px 50px; font-size: 25px; border-radius: 50px; cursor: pointer; }
+        #demo-area { width: 100%; height: 35%; border-top: 2px solid #333; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: none; }
+        canvas { display: block; }
+        #hud { position: absolute; top: 10px; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; box-sizing: border-box; pointer-events: none; }
+        #weapon-info { position: absolute; bottom: 130px; left: 20px; font-size: 18px; color: #f1c40f; font-weight: bold; }
+        .shoot-btn { position: absolute; bottom: 20px; width: 90px; height: 90px; border-radius: 50%; border: 4px solid rgba(255,255,255,0.4); background: rgba(255, 255, 255, 0.2); color: white; font-size: 35px; display: flex; align-items: center; justify-content: center; z-index: 50; }
+        #shoot-left { left: 20px; } #shoot-right { right: 20px; }
+        #weapon-selection { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.9); display: flex; align-items: center; justify-content: center; gap: 20px; z-index: 300; }
+        .gun-card { width: 160px; height: 250px; background: #222; border: 3px solid #f1c40f; border-radius: 15px; display: flex; flex-direction: column; align-items: center; justify-content: space-around; padding: 10px; text-align: center; pointer-events: auto; }
+        .gun-img { font-size: 50px; }
+        .gun-stats { font-size: 12px; }
+        .hidden { display: none !important; }
+        #settings-menu { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #111; padding: 30px; border-radius: 20px; text-align: center; border: 1px solid #2ecc71; z-index: 200; }
+        .menu-btn { display: block; width: 180px; margin: 10px 0; padding: 12px; border: none; border-radius: 5px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="home-screen">
+        <h1 id="game-title">ZOMBIE<br>ONSLAUGHT</h1>
+        <button id="play-btn">PLAY GAME</button>
+        <div id="demo-area"><canvas id="demoCanvas"></canvas></div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        <div id="hud">
+            <div>HP: <span id="hearts">❤️❤️❤️❤️❤️</span></div>
+            <div>Score: <span id="score">0</span> <span id="st-trigger" style="margin-left:15px; pointer-events:auto;">⚙️</span></div>
+        </div>
+        <div id="weapon-info">Gun: Pistol | Ammo: ∞</div>
+        <div id="shoot-left" class="shoot-btn">🔥</div>
+        <div id="shoot-right" class="shoot-btn">🔥</div>
+
+        <div id="weapon-selection" class="hidden">
+            <div class="gun-card" id="select-ak">
+                <h3>A.K 57</h3>
+                <div class="gun-img">🔫</div>
+                <div class="gun-stats">Dmg: 75<br>Ammo: 57</div>
+            </div>
+            <div class="gun-card" id="select-parafal">
+                <h3>PARAFAL</h3>
+                <div class="gun-img">🏹</div>
+                <div class="gun-stats">Dmg: 125<br>Ammo: 20</div>
+            </div>
+        </div>
+
+        <div id="settings-menu" class="hidden">
+            <h2>PAUSED</h2>
+            <button id="resume-btn" class="menu-btn" style="background: #2ecc71;">Resume</button>
+            <button class="menu-btn" style="background: #f1c40f;" onclick="location.reload()">Restart</button>
+        </div>
+    </div>
+
+    <script>
+        const music = { 
+            home: new Audio('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-15.mp3'), 
+            game: new Audio('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3'), 
+            boss: new Audio('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3') 
+        };
+        const sfx = { 
+            shoot: new Audio('https://assets.mixkit.co/active_storage/sfx/2571/2571-preview.mp3'), 
+            hit: new Audio('https://assets.mixkit.co/active_storage/sfx/2577/2577-preview.mp3') 
+        };
+        music.home.loop = music.game.loop = music.boss.loop = true;
+
+        const gCanvas = document.getElementById('gameCanvas'), dCanvas = document.getElementById('demoCanvas');
+        const gCtx = gCanvas.getContext('2d'), dCtx = dCanvas.getContext('2d');
+        let gameState = "HOME", score = 0, isBossActive = false, game, afterBossMode = false;
+
+        function resize() { gCanvas.width = window.innerWidth; gCanvas.height = window.innerHeight; dCanvas.width = window.innerWidth; dCanvas.height = window.innerHeight * 0.35; }
+        window.onresize = resize; resize();
+
+        function createEngine(ctx, isDemo) {
+            let canvas = ctx.canvas, player = { x: canvas.width/2, y: canvas.height-80, hp: 5 };
+            let bullets = [], zombies = [], texts = [];
+            let currentGun = { name: "Pistol", damage: 50, ammo: Infinity, maxAmmo: Infinity, reloading: false };
+
+            const engine = {
+                player, zombies, bullets, texts, currentGun,
+                spawn: (isB = false, isElite = false) => {
+                    let side = Math.random() > 0.5 ? 'left' : 'right';
+                    let speedM = afterBossMode ? 1.0 : (1 + (Math.floor(score/10) * 0.15));
+                    
+                    let zHealth = isB ? 750 : (isElite ? 200 : 100);
+                    let zColor = isB ? '#8e44ad' : (isElite ? '#8e44ad' : '#27ae60');
+                    let zSize = isB ? 1.5 : (isElite ? 1.4 : 1);
+                    let zDmg = isB ? 5 : (isElite ? 1.5 : 1);
+
+                    zombies.push({
+                        x: side === 'left' ? -80 : canvas.width + 80, y: player.y,
+                        hp: zHealth, maxHp: zHealth, isBoss: isB, isElite: isElite,
+                        damage: zDmg,
+                        speed: (side === 'left' ? 2.5 : -2.5) * (isB ? 0.6 : speedM),
+                        size: zSize, color: zColor
+                    });
+                },
+                shoot: (dir) => {
+                    if(engine.currentGun.reloading || engine.currentGun.ammo <= 0) return;
+                    engine.bullets.push({ x: engine.player.x, y: engine.player.y-20, vx: dir==='left'?-15:15, dmg: engine.currentGun.damage });
+                    if(!isDemo) { 
+                        sfx.shoot.currentTime=0; sfx.shoot.play();
+                        if(engine.currentGun.maxAmmo !== Infinity) {
+                            engine.currentGun.ammo--;
+                            if(engine.currentGun.ammo <= 0) reloadGun();
+                        }
+                    }
+                },
+                update: () => {
+                    engine.bullets.forEach((b, i) => { b.x += b.vx; if(b.x<0 || b.x>canvas.width) engine.bullets.splice(i, 1); });
+                    engine.zombies.forEach((z, zi) => {
+                        z.x += z.speed;
+                        if(Math.abs(z.x - engine.player.x) < (z.isBoss?55:z.size*35)) {
+                            if(!isDemo) { 
+                                engine.player.hp -= z.damage; 
+                                let displayHp = Math.max(0, Math.ceil(engine.player.hp));
+                                document.getElementById('hearts').innerText = displayHp > 0 ? "❤️".repeat(displayHp) : "💀"; 
+                                if(engine.player.hp <= 0) gameOver(); 
+                            }
+                            engine.zombies.splice(zi, 1);
+                        }
+                        engine.bullets.forEach((b, bi) => {
+                            if(Math.abs(b.x - z.x) < (z.isBoss?45:z.size*30)) {
+                                z.hp -= b.dmg; engine.bullets.splice(bi, 1);
+                                if(!isDemo) { sfx.hit.currentTime=0; sfx.hit.play(); engine.texts.push({ x: z.x, y: z.y-80, timer: 30, val: b.dmg }); }
+                                if(z.hp <= 0) {
+                                    if(z.isBoss) { triggerWeaponSelection(); }
+                                    else { score += 10; document.getElementById('score').innerText = score; }
+                                    engine.zombies.splice(zi, 1);
+                                }
+                            }
+                        });
+                    });
+                    engine.texts.forEach((t, i) => { t.y-=1; t.timer--; if(t.timer<=0) engine.texts.splice(i, 1); });
+                    updateHUD();
+                },
+                draw: () => {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    ctx.fillStyle = '#3498db'; ctx.fillRect(engine.player.x-20, engine.player.y-40, 40, 80);
+                    ctx.fillStyle = '#f1c40f'; engine.bullets.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, 6, 0, 7); ctx.fill(); });
+                    engine.zombies.forEach(z => {
+                        ctx.fillStyle = z.color; ctx.fillRect(z.x-(20*z.size), z.y-(40*z.size), 40*z.size, 80*z.size);
+                        ctx.fillStyle = '#444'; ctx.fillRect(z.x-(20*z.size), z.y-(40*z.size)-15, 40*z.size, 6);
+                        ctx.fillStyle = z.hp>(z.maxHp/2)?'#2ecc71':'#e74c3c'; ctx.fillRect(z.x-(20*z.size), z.y-(40*z.size)-15, (z.hp/z.maxHp)*40*z.size, 6);
+                    });
+                    ctx.fillStyle='#ff3f34'; ctx.font='bold 22px Arial'; engine.texts.forEach(t => ctx.fillText("-"+t.val, t.x-15, t.y));
+                }
+            };
+            return engine;
+        }
+
+        function reloadGun() {
+            game.currentGun.reloading = true;
+            document.getElementById('weapon-info').innerText = "Reloading...";
+            setTimeout(() => {
+                game.currentGun.ammo = game.currentGun.maxAmmo;
+                game.currentGun.reloading = false;
+            }, 1500);
+        }
+
+        function updateHUD() {
+            if(gameState==="PLAYING" && !game.currentGun.reloading) {
+                document.getElementById('weapon-info').innerText = `Gun: ${game.currentGun.name} | Ammo: ${game.currentGun.maxAmmo===Infinity?"∞":game.currentGun.ammo}`;
+            }
+        }
+
+        function triggerWeaponSelection() {
+            gameState = "PAUSED";
+            isBossActive = false;
+            afterBossMode = true;
+            score = 210;
+            document.getElementById('score').innerText = score;
+            music.boss.pause();
+            document.getElementById('weapon-selection').classList.remove('hidden');
+        }
+
+        document.getElementById('select-ak').onclick = () => {
+            game.currentGun.name = "A.K 57";
+            game.currentGun.damage = 75;
+            game.currentGun.ammo = 57;
+            game.currentGun.maxAmmo = 57;
+            startAfterBoss();
+        };
+
+        document.getElementById('select-parafal').onclick = () => {
+            game.currentGun.name = "Parafal";
+            game.currentGun.damage = 125;
+            game.currentGun.ammo = 20;
+            game.currentGun.maxAmmo = 20;
+            startAfterBoss();
+        };
+
+        function startAfterBoss() {
+            document.getElementById('weapon-selection').classList.add('hidden');
+            gameState = "PLAYING";
+            music.game.play();
+            requestAnimationFrame(mLoop);
+        }
+
+        function mLoop() { if(gameState==="PLAYING"){ game.update(); game.draw(); requestAnimationFrame(mLoop); } }
+
+        const demo = createEngine(dCtx, true);
+        function dLoop() { if(gameState==="HOME"){ demo.update(); demo.draw(); if(Math.random()<0.03) demo.spawn(); requestAnimationFrame(dLoop); } }
+        dLoop();
+
+        document.getElementById('play-btn').onclick = () => {
+            gameState="PLAYING"; document.getElementById('home-screen').style.display='none'; document.getElementById('game-container').style.display='block';
+            music.home.pause(); music.game.play(); game = createEngine(gCtx, false);
+            setInterval(() => {
+                if(gameState!=="PLAYING") return;
+                
+                if(score===200 && !isBossActive && !afterBossMode) { 
+                    isBossActive=true; music.game.pause(); music.boss.play(); game.spawn(true); 
+                }
+                else if(!isBossActive) {
+                    // Elite Zombie logic after 210 score
+                    if(afterBossMode && Math.random() < 0.4) {
+                        game.spawn(false, true); // Spawn Elite (Purple, 200HP)
+                    } else {
+                        game.spawn(); // Spawn Normal Green
+                    }
+                }
+            }, 1600);
+            mLoop();
+        };
+
+        const shoot = (d) => { if(gameState==="PLAYING") game.shoot(d); };
+        document.getElementById('shoot-left').addEventListener('touchstart', (e) => { e.preventDefault(); shoot('left'); });
+        document.getElementById('shoot-right').addEventListener('touchstart', (e) => { e.preventDefault(); shoot('right'); });
+        document.getElementById('st-trigger').onclick = () => { gameState="PAUSED"; document.getElementById('settings-menu').classList.remove('hidden'); };
+        document.getElementById('resume-btn').onclick = () => { gameState="PLAYING"; document.getElementById('settings-menu').classList.add('hidden'); mLoop(); };
+
+        function gameOver() { gameState="OVER"; alert("GAME OVER! Score: " + score); location.reload(); }
+    </script>
+</body>
+</html>
